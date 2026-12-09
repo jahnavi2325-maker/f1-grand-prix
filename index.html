@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#10131b">
+<meta name="description" content="F1 Grand Prix — mobile racing game">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>F1 Grand Prix</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#10131b;color:#fff;font-family:system-ui,Arial}
+body{display:flex;flex-direction:column;align-items:center}
+header{width:min(100%,560px);display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:#171d29}
+.brand{font-weight:900;letter-spacing:1.5px;color:#ff334b}
+.stats{display:flex;gap:14px;font-size:12px;text-align:center}
+.stats b{display:block;font-size:18px}
+#stage{position:relative;width:min(100vw,560px);flex:1;min-height:0;background:#287a3b}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(#080b12b8,#080b12dc);padding:24px;text-align:center}
+.panel{max-width:330px}
+.panel h1{font-size:32px;line-height:1;margin:0 0 10px;color:#ff334b}
+.panel p{color:#d4d9e3;line-height:1.45}
+button{border:0;border-radius:12px;background:#ef263f;color:#fff;font-weight:900;padding:14px 20px;font-size:16px;box-shadow:0 4px 0 #99172a}
+#controls{width:min(100%,560px);display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;background:#171d29}
+#controls button{min-width:68px;touch-action:none;user-select:none}
+#controls .pedals{display:flex;gap:8px}
+#controls .pedals button{font-size:12px;padding:14px 12px}
+#brake{background:#454e60;box-shadow:0 4px 0 #252c38}
+footer{font-size:10px;color:#8f9aaa;padding:4px}
+@media(min-height:800px){#stage{max-height:760px}}
+</style>
+</head>
+<body>
+<header>
+ <div class="brand">🏁 F1 GRAND PRIX</div>
+ <div class="stats">
+  <div>SPEED<b><span id="speed">0</span> km/h</b></div>
+  <div>SCORE<b id="score">0</b></div>
+  <div>LAP<b id="lap">1/3</b></div>
+ </div>
+</header>
+<main id="stage">
+ <canvas id="game"></canvas>
+ <div id="overlay">
+  <div class="panel">
+   <h1>F1 GRAND PRIX</h1>
+   <p>Race through the circuit, avoid rival cars and complete 3 laps.</p>
+   <button id="start">START RACE</button>
+   <p style="font-size:12px">Use ◀ ▶ to steer, ACCELERATE to go and BRAKE to slow down.</p>
+  </div>
+ </div>
+</main>
+<div id="controls">
+ <button id="left" aria-label="Steer left">◀</button>
+ <div class="pedals">
+  <button id="brake">BRAKE</button>
+  <button id="gas">ACCELERATE</button>
+ </div>
+ <button id="right" aria-label="Steer right">▶</button>
+</div>
+<footer>F1-inspired fan game • Not affiliated with Formula 1</footer>
+<script>
+const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
+const stage=document.querySelector('#stage');
+const $=id=>document.getElementById(id);
+let W=560,H=700,dpr=1,raf=0,last=0,active=false;
+let player=0,speed=0,score=0,lap=1,progress=0,roadScroll=0,traffic=[],spawnClock=0;
+const input={left:false,right:false,gas:false,brake:false};
+function resize(){
+ const r=stage.getBoundingClientRect(); dpr=Math.min(devicePixelRatio||1,2);
+ W=560; H=700; canvas.width=W*dpr;canvas.height=H*dpr;
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+new ResizeObserver(resize).observe(stage);resize();
+function poly(points,color){ctx.fillStyle=color;ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();ctx.fill()}
+function drawCar(x,y,s,color,hero=false){
+ ctx.save();ctx.translate(x,y);ctx.scale(s,s);
+ // shadow
+ ctx.fillStyle='#0006';ctx.beginPath();ctx.ellipse(0,5,34,58,0,0,Math.PI*2);ctx.fill();
+ // tyres and rims
+ for(const side of [-1,1]) for(const yy of [-35,27]){
+  ctx.fillStyle='#090b10';ctx.beginPath();ctx.roundRect(side*23-7,yy,14,27,4);ctx.fill();
+  ctx.fillStyle='#737b83';ctx.fillRect(side*23-3,yy+5,6,16);
+ }
+ // rear wing
+ poly([[-37,-43],[-31,-49],[31,-49],[37,-43],[34,-37],[-34,-37]],'#15191f');
+ poly([[-37,-49],[-37,-55],[-25,-55],[-25,-47]],'#353b43');
+ poly([[37,-49],[37,-55],[25,-55],[25,-47]],'#353b43');
+ // floor and sidepods
+ poly([[-17,35],[-25,12],[-24,-18],[-15,-40],[0,-53],[15,-40],[24,-18],[25,12],[17,35]],color);
+ poly([[-22,4],[-34,-3],[-31,-20],[-19,-27],[-13,20]],color);
+ poly([[22,4],[34,-3],[31,-20],[19,-27],[13,20]],color);
+ // nose
+ poly([[-12,17],[-9,42],[0,58],[9,42],[12,17]],color);
+ // cockpit
+ ctx.fillStyle='#101722';ctx.beginPath();ctx.ellipse(0,-8,11,20,0,0,Math.PI*2);ctx.fill();
+ // helmet
+ ctx.fillStyle=hero?'#ffe05a':'#dce7f5';ctx.beginPath();ctx.arc(0,-12,7,0,Math.PI*2);ctx.fill();
+ // halo
+ ctx.strokeStyle='#c7cbd1';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-13,-2);ctx.quadraticCurveTo(-13,-31,0,-29);ctx.quadraticCurveTo(13,-31,13,-2);ctx.stroke();
+ ctx.fillStyle='#aeb6c0';ctx.fillRect(-2,-29,4,15);
+ // front wing
+ poly([[-39,47],[-29,43],[-13,48],[0,53],[13,48],[29,43],[39,47],[37,55],[10,57],[0,61],[-10,57],[-37,55]],'#171b22');
+ ctx.fillStyle=hero?'#fff':'#d7e0e8';ctx.fillRect(-30,51,60,2);
+ // sponsor-like stripes
+ ctx.fillStyle='#fff';ctx.fillRect(-3,-40,6,10);
+ ctx.fillStyle='#171b22';ctx.fillRect(-7,20,14,3);
+ ctx.restore();
+}
+function track(){
+ ctx.fillStyle='#287a3b';ctx.fillRect(0,0,W,H);
+ // distant horizon scenery
+ for(let i=0;i<10;i++){let x=(i*67+roadScroll*.08)%W;ctx.fillStyle=i%2?'#1f6732':'#348b43';ctx.fillRect(x,105,26,90)}
+ const top=105,bottom=H+40,center=280+Math.sin(roadScroll*.001)*30;
+ const topWidth=42,bottomWidth=210;
+ poly([[280-topWidth,top],[280+topWidth,top],[center+bottomWidth,bottom],[center-bottomWidth,bottom]],'#44484d');
+ // kerbs
+ for(let side of [-1,1]) for(let i=0;i<25;i++){
+  let t=((i*38+roadScroll*1.5)%(H+30))/(H+30);
+  let y=top+t*(bottom-top),width=topWidth+t*(bottomWidth-topWidth);
+  let cx=280+(center-280)*t+side*(width+9);
+  ctx.fillStyle=i%2?'#f4f4f4':'#e52c43';
+  ctx.fillRect(cx-5,y,10,5+t*10);
+ }
+ // edges
+ ctx.strokeStyle='#f5f5f5';ctx.lineWidth=3;ctx.beginPath();
+ ctx.moveTo(280-topWidth,top);ctx.lineTo(center-bottomWidth,bottom);
+ ctx.moveTo(280+topWidth,top);ctx.lineTo(center+bottomWidth,bottom);ctx.stroke();
+ // dashed centre
+ for(let i=0;i<14;i++){
+  let t=((i*62+roadScroll*1.8)%(H+30))/(H+30);
+  let y=top+t*(bottom-top),x=280+(center-280)*t;
+  ctx.fillStyle='#ffffffbb';ctx.fillRect(x-2,y,4,8+t*13);
+ }
+}
+function render(){
+ track();
+ traffic.forEach(c=>drawCar(c.x,c.y,.45+c.y/H*.45,c.color));
+ drawCar(280+player,H-120,1.02,'#e51e38',true);
+}
+function end(message){
+ active=false;cancelAnimationFrame(raf);
+ $('overlay').style.display='flex';
+ $('overlay').querySelector('h1').textContent=message;
+ $('overlay').querySelector('p').textContent='Score: '+score+' • Tap below to race again.';
+ $('start').textContent='RACE AGAIN';
+}
+function frame(now){
+ if(!active)return;
+ const dt=Math.min((now-last)/16.67||1,2);last=now;
+ if(input.gas)speed=Math.min(12,speed+.09*dt);
+ else speed=Math.max(2,speed-.018*dt);
+ if(input.brake)speed=Math.max(0,speed-.18*dt);
+ if(input.left)player-=4.2*dt;
+ if(input.right)player+=4.2*dt;
+ player=Math.max(-155,Math.min(155,player));
+ if(Math.abs(player)>140)speed=Math.max(2,speed-.08*dt);
+ roadScroll+=speed*dt;progress+=speed*dt;
+ spawnClock+=dt;
+ if(spawnClock>75){spawnClock=0;let lane=[-95,0,95][Math.floor(Math.random()*3)];traffic.push({x:280+lane,y:120,color:['#1678e8','#f2c52d','#17a878'][Math.floor(Math.random()*3)],v:1+Math.random()*1.5})}
+ for(let i=traffic.length-1;i>=0;i--){
+  const c=traffic[i];c.y+=(speed-c.v)*dt+1.5*dt;
+  if(c.y>H+80){traffic.splice(i,1);score+=100;$('score').textContent=score}
+  if(c.y>H-180&&c.y<H-55&&Math.abs(c.x-(280+player))<48){end('RACE OVER');return}
+ }
+ if(progress>1800){progress=0;lap++;$('lap').textContent=Math.min(lap,3)+'/3';if(lap>3){end('YOU WIN!');return}}
+ $('speed').textContent=Math.round(speed*28);
+ render();raf=requestAnimationFrame(frame);
+}
+function start(){
+ traffic=[];player=0;speed=2;score=0;lap=1;progress=0;roadScroll=0;spawnClock=0;
+ $('score').textContent='0';$('lap').textContent='1/3';$('speed').textContent='56';
+ $('overlay').style.display='none';active=true;last=performance.now();render();raf=requestAnimationFrame(frame);
+}
+$('start').addEventListener('click',start);
+function bind(id,key){
+ const b=$(id);
+ const down=e=>{e.preventDefault();input[key]=true};
+ const up=e=>{e.preventDefault();input[key]=false};
+ b.addEventListener('pointerdown',down);
+ ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,up));
+}
+bind('left','left');bind('right','right');bind('gas','gas');bind('brake','brake');
+window.addEventListener('keydown',e=>{if(e.key==='ArrowLeft')input.left=true;if(e.key==='ArrowRight')input.right=true;if(e.key==='ArrowUp')input.gas=true;if(e.key==='ArrowDown')input.brake=true});
+window.addEventListener('keyup',e=>{if(e.key==='ArrowLeft')input.left=false;if(e.key==='ArrowRight')input.right=false;if(e.key==='ArrowUp')input.gas=false;if(e.key==='ArrowDown')input.brake=false});
+render();
+if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(()=>{});
+</script>
+</body>
+</html>
